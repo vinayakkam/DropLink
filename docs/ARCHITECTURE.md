@@ -35,7 +35,7 @@ Every box below the manager implements an interface in `internal/contract`. Each
 
 ## A transfer, end to end
 
-1. **Discovery.** Every device sends a UDP beacon every 2 s to `239.255.42.99:47474` and to each subnet's broadcast address. A beacon carries the device ID, name, ship, LAN port and a per-run nonce. Peers silent for 7 s leave the radar.
+1. **Discovery.** Every device sends a UDP beacon every 2 s to `239.255.42.99:47474` on every interface, to each subnet's broadcast address, and by unicast to each peer it already hears (so one working direction is enough on hotspots). It listens on `0.0.0.0:47474`. A beacon carries the device ID, name, ship, LAN port and a per-run nonce. Peers silent for 7 s leave the radar.
 2. **Send.** The UI posts peer IDs and paths. The manager walks the paths once (folders keep their structure, symlinks are skipped) and starts one transfer per peer.
 3. **Route.** The router uses the LAN if discovery heard from the peer in the last 7 s, otherwise WebRTC. It prefers the route that last worked for that peer.
 4. **Connect.**

@@ -19,6 +19,7 @@ const subBuffer = 32
 type entry struct {
 	peer  contract.Peer
 	nonce uint64
+	ip    net.IP // where its beacons come from
 }
 
 // table is the radar: peers by ID, with expiry and event fan-out.
@@ -40,24 +41,41 @@ func newTable(self contract.DeviceID, ttl time.Duration) *table {
 	}
 }
 
-// observe records a beacon heard from ip.
-func (t *table) observe(b Beacon, ip net.IP) {
+// observe records a beacon heard from ip. It reports whether the peer is
+// new (joined or restarted), so discovery can answer it at once.
+func (t *table) observe(b Beacon, ip net.IP) bool {
 	if b.ID == t.self {
-		return // our own beacon, looped back
+		return false // our own beacon, looped back
 	}
 	now := t.now()
 	p := beaconPeer(b, ip, now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	old, known := t.peers[b.ID]
-	t.peers[b.ID] = entry{peer: p, nonce: b.Nonce}
+	t.peers[b.ID] = entry{peer: p, nonce: b.Nonce, ip: ip}
 	switch {
 	case !known:
 		t.emit(contract.PeerEvent{Kind: contract.PeerJoined, Peer: p})
+		return true
 	case old.nonce != b.Nonce || old.peer.Name != p.Name || old.peer.Avatar != p.Avatar || old.peer.Addr != p.Addr:
 		// Restarted (new nonce), renamed, new avatar, or moved address.
 		t.emit(contract.PeerEvent{Kind: contract.PeerUpdated, Peer: p})
+		return old.nonce != b.Nonce
 	}
+	return false
+}
+
+// ips lists the distinct addresses peers are heard from.
+func (t *table) ips() []net.IP {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]net.IP, 0, len(t.peers))
+	for _, e := range t.peers {
+		if e.ip != nil && !slices.ContainsFunc(out, e.ip.Equal) {
+			out = append(out, e.ip)
+		}
+	}
+	return out
 }
 
 // expire drops peers not heard from within the TTL.
