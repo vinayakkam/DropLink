@@ -46,7 +46,7 @@ func Walk(picked []string) ([]contract.FileMeta, *Source, error) {
 		if len(metas) >= MaxFiles {
 			return ErrTooMany
 		}
-		rel = uniqueRel(rel, taken)
+		rel = uniqueRel(Portable(rel), taken)
 		if _, err := engine.CleanPath(rel); err != nil {
 			return fmt.Errorf("files: cannot send %q: %w", abs, err)
 		}

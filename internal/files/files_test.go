@@ -185,3 +185,67 @@ func TestSinkRejectsEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestPortableNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"a.txt":             "a.txt",
+		"Photos/2026/a.jpg": "Photos/2026/a.jpg",
+		"a:b.txt":           "a_b.txt",
+		"what?.txt":         "what_.txt",
+		`x<y>z|"*`:          "x_y_z___",
+		"notes.":            "notes_",
+		"dir /f.txt":        "dir_/f.txt",
+		"CON":               "_CON",
+		"con.txt":           "_con.txt",
+		"lpt1.log":          "_lpt1.log",
+		"COM10.txt":         "COM10.txt",
+		"console.txt":       "console.txt",
+		"tab\there.txt":     "tab_here.txt",
+		"日本語/ファイル.txt":      "日本語/ファイル.txt",
+	} {
+		if got := Portable(in); got != want {
+			t.Errorf("Portable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWalkSendsLinuxOnlyNames(t *testing.T) {
+	dir := t.TempDir()
+	// '?' and ':' cannot be created on Windows; trailing-dot and reserved
+	// names can't either, so test with names this OS accepts and check
+	// the mapping through Portable above.
+	name := filepath.Join(dir, "report final.txt")
+	if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metas, src, err := Walk([]string{name})
+	if err != nil || len(metas) != 1 || metas[0].Path != "report final.txt" {
+		t.Fatalf("metas = %+v, err = %v", metas, err)
+	}
+	f, err := src.Open(metas[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}
+
+func TestSinkMapsWindowsIllegalNames(t *testing.T) {
+	s, err := NewSink(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := contract.FileMeta{Path: "docs/what?.txt", Size: 2}
+	w, _, err := s.Open(f)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	w.Write([]byte("hi"))
+	w.Close()
+	if err := s.Commit(f); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	got, ok := s.Saved(f.Path)
+	if !ok || filepath.Base(got) != "what_.txt" {
+		t.Fatalf("saved as %q", got)
+	}
+}
