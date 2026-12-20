@@ -114,12 +114,34 @@ Run the signaling hub somewhere both devices can reach (a small VPS, behind TLS)
 ```
 go run ./cmd/droplink-signal -addr :47480        # or: go build ./cmd/droplink-signal
 ```
-Point the devices at it, and optionally add a TURN server for strict NATs:
+Point every device at it in **CONFIG → ROOMS → ROOMS HUB** (for example `ws://192.168.1.20:47480/ws`, or `wss://hub.example.org/ws` behind TLS). All devices in a room must use the same hub. Without a hub address, CREATE ROOM fails with "cannot reach the signaling hub". The `DROPLINK_SIGNAL_URL` environment variable still works as a default. Optionally add a TURN server for strict NATs:
 ```
-DROPLINK_SIGNAL_URL=wss://hub.example.org/ws
+DROPLINK_SIGNAL_URL=wss://hub.example.org/ws    # default when ROOMS HUB is empty
 DROPLINK_ICE='[{"urls":["stun:stun.l.google.com:19302"]},{"urls":["turn:turn.example.org:3478"],"username":"u","credential":"p"}]'
 ```
 DropLink tries a direct path first and falls back to the relay only if nothing connects within 8 seconds and a TURN server is configured. The hub's `/healthz` reports counts only.
+
+Devices on the same Wi-Fi, Ethernet or **hotspot** need no room or hub: they find each other on the radar.
+
+## Firewall
+
+The radar and LAN transfers need two ports open for incoming traffic on the local network:
+
+| Port | Protocol | For |
+|---|---|---|
+| 47474 | UDP | discovery beacons (multicast, broadcast and unicast) |
+| 47475 | TCP | LAN transfers (another free port is used if this one is taken) |
+
+- **Windows.** Allow DropLink when Windows Firewall asks the first time. A **hotspot** counts as a *public* network, so tick public networks too (or set the network to *Private*). If you clicked it away, allow `droplink-sidecar.exe` in *Windows Security → Firewall → Allow an app*.
+- **Fedora, RHEL, openSUSE (firewalld):**
+  ```
+  sudo firewall-cmd --permanent --add-port=47474/udp --add-port=47475/tcp && sudo firewall-cmd --reload
+  ```
+- **Ubuntu, Mint (ufw, when enabled):**
+  ```
+  sudo ufw allow 47474/udp && sudo ufw allow 47475/tcp
+  ```
+If one device sees the other but not the other way round, the firewall of the device that sees nobody is usually the one blocking.
 
 ## Installing and updates
 
@@ -260,7 +282,7 @@ task icon       # redraw the pixel app icon
 The repo is set up for Claude Code, OpenCode and other agents alike: [AGENTS.md](AGENTS.md) has the rules, [docs/TASKS.md](docs/TASKS.md) the task index and ownership, and each branch has a self-contained task file in [docs/tasks/](docs/tasks/), so an agent reads one small file instead of the whole repo. Start a task with `/start-task <branch> <name>`.
 
 ## Known limits
-- Multicast joins the default network interface only (Go's standard library); subnet broadcasts cover the others.
+- Some phone hotspots and guest Wi-Fi networks isolate clients from each other; devices on them cannot see each other on the radar (use a room).
 - Each WebRTC transfer sets up its own connection (one ICE negotiation per transfer).
 - WebRTC between two machines on different networks has been tested in-process and on one machine, not yet across real NATs.
 - Browsers hide file paths, so drag-and-drop sending needs the desktop app.
