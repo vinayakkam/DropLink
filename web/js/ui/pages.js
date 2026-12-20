@@ -65,6 +65,7 @@ export function mountPages(doc, store, opts) {
     render(
       body,
       h("p", { class: "muted" }, "Not on the same network? Meet in a room: one device creates it, the other joins with the code. The hub only introduces you; files go device to device."),
+      h("p", { class: "faint" }, `Hub: ${store.get().settings?.signalUrl || "this machine (set ROOMS HUB in CONFIG)"}. Devices on the same Wi-Fi or hotspot need no room: they show up on the RADAR.`),
       h("div", null, h("button", { class: "btn", onclick: () => join("") }, "CREATE ROOM")),
       h("div", { class: "field" }, h("span", { class: "field__label" }, "JOIN WITH CODE"), h("div", { class: "row" }, code, h("button", { class: "btn btn--ghost", onclick: () => join(code.value) }, "JOIN"))),
     );
@@ -205,6 +206,9 @@ export function mountPages(doc, store, opts) {
     const limit = h("input", { class: "input", type: "number", min: "0", step: "100", value: String(s.speedLimitKBps) });
     limit.addEventListener("change", () => save({ speedLimitKBps: Math.max(0, parseInt(limit.value, 10) || 0) }));
 
+    const hub = h("input", { class: "input", value: s.signalUrl || "", placeholder: "ws://192.168.1.20:47480/ws", spellcheck: "false", autocomplete: "off" });
+    hub.addEventListener("change", () => save({ signalUrl: hub.value.trim() }));
+
     const vol = h("input", { type: "range", min: "0", max: "100", value: String(s.volume), class: "range" });
     vol.addEventListener("change", () => {
       save({ volume: parseInt(vol.value, 10) });
@@ -237,6 +241,8 @@ export function mountPages(doc, store, opts) {
       toggle("autoAcceptTrusted", "AUTO-ACCEPT TRUSTED", "Offers from trusted devices start without asking."),
       h("div", { class: "field" }, h("span", { class: "field__label" }, "SPEED LIMIT KB/S"), limit, h("span", { class: "field__hint" }, "0 = no limit (LAN).")),
       toggle("history", "FLIGHT LOG", "Keep a local list of transfers (names and sizes only)."),
+      h("h3", { class: "section" }, "ROOMS"),
+      h("div", { class: "field" }, h("span", { class: "field__label" }, "ROOMS HUB"), hub, h("span", { class: "field__hint" }, "Address of a droplink-signal hub both devices can reach. Every device in a room must use the same hub. Empty = this machine.")),
       h("h3", { class: "section" }, "CONSOLE"),
       h("div", { class: "field" }, h("span", { class: "field__label" }, "THEME"), themes),
       toggle("motion", "ANIMATION", "Off: nothing moves (also follows the OS reduced-motion setting)."),

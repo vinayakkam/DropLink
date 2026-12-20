@@ -18,6 +18,7 @@ import (
 type Roomer interface {
 	JoinRoom(ctx context.Context, code string) (string, error)
 	LeaveRoom()
+	RoomCode() string
 	RoomMembers() []contract.Peer
 }
 
@@ -64,8 +65,7 @@ func Register(srv *server.Server, d Deps) {
 }
 
 type handlers struct {
-	d    Deps
-	code string // current room code
+	d Deps
 }
 
 const maxBody = 2 << 20
@@ -265,7 +265,9 @@ func (h *handlers) roomState() map[string]any {
 	if members == nil {
 		members = []contract.Peer{}
 	}
-	return map[string]any{"code": h.code, "members": members}
+	// Asked from the transport each time: a cached code went stale (and
+	// raced between requests) when the hub dropped the room.
+	return map[string]any{"code": h.d.Rooms.RoomCode(), "members": members}
 }
 
 func (h *handlers) room(w http.ResponseWriter, _ *http.Request) {
@@ -286,14 +288,12 @@ func (h *handlers) join(w http.ResponseWriter, r *http.Request, code string) {
 		server.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	h.code = got
 	h.d.Manager.EmitRoom(got, h.d.Rooms.RoomMembers())
 	server.WriteJSON(w, http.StatusOK, h.roomState())
 }
 
 func (h *handlers) leaveRoom(w http.ResponseWriter, _ *http.Request) {
 	h.d.Rooms.LeaveRoom()
-	h.code = ""
 	h.d.Manager.EmitRoom("", nil)
 	w.WriteHeader(http.StatusNoContent)
 }

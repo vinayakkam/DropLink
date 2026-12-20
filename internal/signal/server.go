@@ -167,6 +167,7 @@ func (s *Server) writeLoop(ctx context.Context, c *websocket.Conn, m *Member) {
 			if err != nil {
 				return
 			}
+			s.Reg.Touch(m) // connected and answering: the room is not idle
 		}
 	}
 }

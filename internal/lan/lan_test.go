@@ -318,7 +318,7 @@ func TestFullQueueRefusesNewStreams(t *testing.T) {
 
 func TestAddrFromEnv(t *testing.T) {
 	t.Setenv("DROPLINK_LAN_PORT", "")
-	if AddrFromEnv() != ":0" {
+	if AddrFromEnv() != "" {
 		t.Fatal(AddrFromEnv())
 	}
 	t.Setenv("DROPLINK_LAN_PORT", "47500")

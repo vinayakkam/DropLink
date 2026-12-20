@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -21,11 +22,30 @@ import (
 // Client implements contract.Signaler against a hub at URL
 // (ws://host:port/ws or wss://...).
 type Client struct {
-	URL string
+	URL string // hub address; change it with SetURL once the client is in use
 	// Backoff between reconnect attempts; the room is given up after the
 	// last one. Default 0.5, 1, 2, 4, 8 s.
 	Backoff []time.Duration
+
+	mu sync.Mutex // guards URL after SetURL
 }
+
+// SetURL points the client at another hub (the CONFIG setting). Rooms
+// already joined stay on the hub they were joined on until they reconnect.
+func (c *Client) SetURL(u string) {
+	c.mu.Lock()
+	c.URL = u
+	c.mu.Unlock()
+}
+
+func (c *Client) url() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.URL
+}
+
+// ErrHubUnreachable means nothing answered at the hub address.
+var ErrHubUnreachable = errors.New("signal: cannot reach the signaling hub")
 
 var _ contract.Signaler = (*Client)(nil)
 
@@ -43,9 +63,10 @@ func (c *Client) backoff() []time.Duration {
 var knownErrs = []error{ErrNoRoom, ErrRoomFull, ErrHubFull, ErrDuplicate, ErrBadCode}
 
 func (c *Client) connect(ctx context.Context, code string, self contract.Peer) (*websocket.Conn, Envelope, error) {
-	u, err := url.Parse(c.URL)
-	if err != nil {
-		return nil, Envelope{}, fmt.Errorf("signal: hub url: %w", err)
+	hub := c.url()
+	u, err := url.Parse(hub)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
+		return nil, Envelope{}, fmt.Errorf("signal: hub address %q is not a ws:// or wss:// URL", hub)
 	}
 	q := u.Query()
 	q.Set("room", code)
@@ -58,7 +79,18 @@ func (c *Client) connect(ctx context.Context, code string, self contract.Peer) (
 	defer cancel()
 	conn, _, err := websocket.Dial(dctx, u.String(), nil)
 	if err != nil {
-		return nil, Envelope{}, fmt.Errorf("signal: connect: %w", err)
+		// The raw error repeats the whole URL, device ID included, and
+		// tells the user nothing about what to do.
+		reason := "no answer"
+		var op *net.OpError
+		switch {
+		case errors.As(err, &op) && op.Err != nil:
+			reason = op.Err.Error()
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "timed out"
+		}
+		return nil, Envelope{}, fmt.Errorf("%w at %s (%s): run droplink-signal on a machine both devices can reach and enter its address in CONFIG > ROOMS HUB",
+			ErrHubUnreachable, u.Host, reason)
 	}
 	conn.SetReadLimit(1 << 20)
 	_, b, err := conn.Read(dctx)
@@ -268,6 +300,14 @@ func (r *clientRoom) reconnect(ctx context.Context) bool {
 		}
 		r.conn = conn
 		r.mu.Unlock()
+		// Members may have come and gone while we were away: a hello from
+		// ourselves (no data, so it changes nothing) makes listeners
+		// re-read Members.
+		select {
+		case r.in <- contract.Signal{Kind: contract.SignalHello, From: r.self.ID}:
+		case <-ctx.Done():
+			return false
+		}
 		return true
 	}
 	return false

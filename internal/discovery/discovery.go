@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/ipv4"
+
 	"github.com/vinayakkam/droplink/internal/contract"
 )
 
@@ -210,8 +212,13 @@ func interfaceFingerprint() string {
 	return string(b)
 }
 
-// listen opens the receive socket: joined to the group, or on
-// Options.ListenAddr for tests.
+// listen opens the receive socket: on Options.ListenAddr for tests, else
+// on 0.0.0.0:<group port>, joined to the group on every interface.
+//
+// Binding the wildcard address matters: ListenMulticastUDP binds the group
+// address on Linux, so subnet broadcasts and unicast replies never arrived
+// there, and it joins on the default-route interface only, which is the
+// wrong one on a hotspot (or missing when the hotspot has no internet).
 func (d *Discovery) listen() (*net.UDPConn, error) {
 	if d.opts.ListenAddr != "" {
 		addr, err := net.ResolveUDPAddr("udp4", d.opts.ListenAddr)
@@ -220,19 +227,58 @@ func (d *Discovery) listen() (*net.UDPConn, error) {
 		}
 		return net.ListenUDP("udp4", addr)
 	}
-	// shortcut: the standard library joins the group on the default
-	// interface only; subnet broadcasts (targets) reach the others. Use
-	// golang.org/x/net/ipv4 for per-interface joins if that proves short.
-	return net.ListenMulticastUDP("udp4", nil, d.opts.Group)
+	lc := net.ListenConfig{Control: reuseAddr}
+	pc, err := lc.ListenPacket(context.Background(), "udp4", net.JoinHostPort("0.0.0.0", itoa(uint16(d.opts.Group.Port))))
+	if err != nil {
+		return nil, err
+	}
+	c := pc.(*net.UDPConn)
+	p := ipv4.NewPacketConn(c)
+	joined := 0
+	for _, ifi := range multicastIfaces() {
+		if err := p.JoinGroup(&ifi, &net.UDPAddr{IP: d.opts.Group.IP}); err == nil {
+			joined++
+		} else {
+			d.opts.Log.Debug("discovery: join group", "iface", ifi.Name, "err", err)
+		}
+	}
+	if joined == 0 {
+		// Still useful: broadcasts and unicast beacons arrive on this socket.
+		d.opts.Log.Info("discovery: no multicast interface, using broadcast only")
+	}
+	return c, nil
 }
 
-// targets is where each beacon goes: the group, every up interface's
-// subnet broadcast address, and Options.Targets.
+// multicastIfaces lists up, non-loopback interfaces with an IPv4 address
+// that can do multicast: Wi-Fi, Ethernet, hotspot adapters.
+func multicastIfaces() []net.Interface {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []net.Interface
+	for _, ifi := range ifs {
+		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 || ifi.Flags&net.FlagMulticast == 0 {
+			continue
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
+				out = append(out, ifi)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// targets is where each beacon goes besides the group: every up
+// interface's subnet broadcast address, and Options.Targets.
 func (d *Discovery) targets() []*net.UDPAddr {
 	out := []*net.UDPAddr{}
-	if d.opts.ListenAddr == "" {
-		out = append(out, d.opts.Group)
-	}
 	if !d.opts.NoBroadcast && d.opts.ListenAddr == "" {
 		for _, ip := range broadcastAddrs() {
 			out = append(out, &net.UDPAddr{IP: ip, Port: d.opts.Group.Port})
@@ -241,6 +287,11 @@ func (d *Discovery) targets() []*net.UDPAddr {
 	return append(out, d.opts.Targets...)
 }
 
+// announce sends our beacon to the group on every interface, to the
+// broadcast targets, and straight to every peer we already hear. The
+// unicast copy makes discovery work when only one direction of
+// multicast/broadcast gets through (hotspots, picky routers, a firewall
+// that drops broadcasts): one beacon heard is enough for both sides.
 func (d *Discovery) announce(send *net.UDPConn, targets []*net.UDPAddr) {
 	d.mu.Lock()
 	b := d.self
@@ -251,10 +302,28 @@ func (d *Discovery) announce(send *net.UDPConn, targets []*net.UDPAddr) {
 		d.opts.Log.Warn("discovery: cannot encode beacon", "err", err)
 		return
 	}
-	for _, t := range targets {
+	write := func(t *net.UDPAddr) {
 		if _, err := send.WriteToUDP(pkt, t); err != nil {
 			d.opts.Log.Debug("discovery: send", "to", t, "err", err)
 		}
+	}
+	if d.opts.ListenAddr == "" {
+		p := ipv4.NewPacketConn(send)
+		ifs := multicastIfaces()
+		for i := range ifs {
+			if p.SetMulticastInterface(&ifs[i]) == nil {
+				write(d.opts.Group)
+			}
+		}
+		if len(ifs) == 0 {
+			write(d.opts.Group) // default route, or loopback for local tests
+		}
+		for _, ip := range d.table.ips() {
+			write(&net.UDPAddr{IP: ip, Port: d.opts.Group.Port})
+		}
+	}
+	for _, t := range targets {
+		write(t)
 	}
 }
 
@@ -272,7 +341,9 @@ func (d *Discovery) recvLoop(c *net.UDPConn) {
 		if err != nil {
 			continue
 		}
-		d.table.observe(b, from.IP)
+		if d.table.observe(b, from.IP) {
+			d.announceSoon() // answer a newcomer at once, by unicast too
+		}
 	}
 }
 

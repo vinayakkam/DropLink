@@ -48,7 +48,19 @@
     "category": "Utility",
     "shortDescription": "Peer-to-peer file transfer over LAN or WebRTC",
     "longDescription": "DropLink sends files straight between devices, over the local network or WebRTC. No server stores anything.",
-    "license": "MIT"
+    "license": "MIT",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libayatana-appindicator3-1"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "libayatana-appindicator-gtk3"
+        ]
+      }
+    }
   },
   "plugins": {
     "deep-link": {

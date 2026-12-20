@@ -28,7 +28,7 @@ var ErrWrongPeer = errors.New("lan: peer identity mismatch")
 
 // Options tune a Transport. Zero values mean the defaults.
 type Options struct {
-	Addr             string        // listen address (":0" = any free port)
+	Addr             string        // listen address ("" = DefaultPort, else any free port; ":0" = any free port)
 	DialTimeout      time.Duration // TCP connect timeout (5 s)
 	HandshakeTimeout time.Duration // per-connection setup bound (10 s)
 	MaxPending       int           // accepted streams waiting for Accept (16)
@@ -37,10 +37,12 @@ type Options struct {
 	Log              *slog.Logger
 }
 
+// DefaultPort is the TCP port tried first, so a firewall rule can name it
+// (see README, "Firewall"). If it is taken, any free port is used and
+// announced in the beacons as before.
+const DefaultPort = 47475
+
 func (o *Options) defaults() {
-	if o.Addr == "" {
-		o.Addr = ":0"
-	}
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = 5 * time.Second
 	}
@@ -82,9 +84,17 @@ func New(self contract.Peer, crypto contract.Crypto, opts Options) (*Transport, 
 		return nil, errors.New("lan: crypto is required")
 	}
 	opts.defaults()
-	ln, err := net.Listen("tcp", opts.Addr)
-	if err != nil {
-		return nil, fmt.Errorf("lan: listen %s: %w", opts.Addr, err)
+	var ln net.Listener
+	var err error
+	if opts.Addr == "" {
+		if ln, err = net.Listen("tcp", ":"+strconv.Itoa(DefaultPort)); err != nil {
+			opts.Addr = ":0" // taken, e.g. a second sidecar on this machine
+		}
+	}
+	if ln == nil {
+		if ln, err = net.Listen("tcp", opts.Addr); err != nil {
+			return nil, fmt.Errorf("lan: listen %s: %w", opts.Addr, err)
+		}
 	}
 	t := &Transport{
 		self:     self,

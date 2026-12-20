@@ -25,7 +25,7 @@ const (
 type Limits struct {
 	MaxMembers int           // per room (8)
 	MaxRooms   int           // per hub (10 000)
-	Idle       time.Duration // a room with no message this long is closed (10 min)
+	Idle       time.Duration // a room with no message or answered ping this long is closed (10 min)
 	Outbox     int           // queued messages per member before it is dropped (64)
 }
 
@@ -137,8 +137,17 @@ func (r *Registry) Join(code string, p contract.Peer) (*Member, []contract.Peer,
 	if !ok {
 		return nil, nil, ErrNoRoom
 	}
-	if _, dup := rm.members[p.ID]; dup {
-		return nil, nil, ErrDuplicate
+	if old, dup := rm.members[p.ID]; dup {
+		// The same device reconnecting before the hub noticed its old
+		// socket died (Wi-Fi blip, sleep, NAT rebinding). Refusing it made
+		// every reconnect fail until the 20 s ping timed out, and the
+		// client gave up on the room. The newest connection wins; the
+		// others see a bye, then a hello, and redo their sessions.
+		delete(rm.members, p.ID)
+		old.drop()
+		for _, m := range rm.members {
+			r.deliver(m, contract.Signal{Kind: contract.SignalBye, From: p.ID})
+		}
 	}
 	if len(rm.members) >= r.lim.MaxMembers {
 		return nil, nil, ErrRoomFull
@@ -175,6 +184,17 @@ func (r *Registry) Relay(m *Member, s contract.Signal) error {
 		r.deliver(other, s)
 	}
 	return nil
+}
+
+// Touch marks m's room as alive: the server calls it after each answered
+// keep-alive ping, so a room whose members are connected but quiet is
+// never swept as idle.
+func (r *Registry) Touch(m *Member) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rm, ok := r.rooms[m.code]; ok && rm.members[m.Peer.ID] == m {
+		rm.last = r.now()
+	}
 }
 
 // Leave removes m and tells the others. An empty room is deleted at once.

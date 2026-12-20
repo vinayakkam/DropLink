@@ -100,7 +100,10 @@ func New(self contract.Peer, sig contract.Signaler, opts Options) *Transport {
 // previous one. It returns the room code.
 func (t *Transport) JoinRoom(ctx context.Context, code string) (string, error) {
 	t.LeaveRoom()
-	room, err := t.sig.Join(ctx, code, t.self)
+	t.mu.Lock()
+	self := t.self
+	t.mu.Unlock()
+	room, err := t.sig.Join(ctx, code, self)
 	if err != nil {
 		return "", err
 	}
@@ -116,6 +119,22 @@ func (t *Transport) JoinRoom(ctx context.Context, code string) (string, error) {
 			t.dispatch(room, s)
 			if s.Kind == contract.SignalHello || s.Kind == contract.SignalBye {
 				t.notifyMembers(room)
+			}
+		}
+		// The signals ended without LeaveRoom: the hub is gone and the
+		// client gave up reconnecting. Drop the room so the UI stops
+		// showing a code nobody can join.
+		t.mu.Lock()
+		lost := t.room == room
+		if lost {
+			t.room, t.loopDone = nil, nil
+		}
+		fn := t.onMembers
+		t.mu.Unlock()
+		if lost {
+			_ = room.Close()
+			if fn != nil {
+				fn("", nil)
 			}
 		}
 	}()
@@ -158,6 +177,25 @@ func (t *Transport) LeaveRoom() {
 	for _, s := range pending {
 		s.fail()
 	}
+}
+
+// RoomCode is the current room's code, or "" when not in a room.
+func (t *Transport) RoomCode() string {
+	t.mu.Lock()
+	room := t.room
+	t.mu.Unlock()
+	if room == nil {
+		return ""
+	}
+	return room.Code()
+}
+
+// SetProfile changes the name and ship other room members see. It applies
+// to the next room joined.
+func (t *Transport) SetProfile(name string, avatar uint8) {
+	t.mu.Lock()
+	t.self.Name, t.self.Avatar = name, avatar&15
+	t.mu.Unlock()
 }
 
 // RoomMembers lists who is in the room (us included), or nil.

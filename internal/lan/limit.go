@@ -85,10 +85,11 @@ func (lw limitWriter) Write(p []byte) (int, error) {
 // second (0 = no limit). It applies to open streams at once.
 func (t *Transport) SetLimit(bytesPerSec int64) { t.limit.set(bytesPerSec) }
 
-// AddrFromEnv is the listen address: ":<DROPLINK_LAN_PORT>" or ":0".
+// AddrFromEnv is the listen address: ":<DROPLINK_LAN_PORT>", or "" for
+// the default (DefaultPort, falling back to any free port).
 func AddrFromEnv() string {
 	if p, err := strconv.ParseUint(os.Getenv("DROPLINK_LAN_PORT"), 10, 16); err == nil && p > 0 {
 		return ":" + strconv.FormatUint(p, 10)
 	}
-	return ":0"
+	return "" // DefaultPort, or any free port when it is taken
 }

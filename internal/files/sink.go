@@ -53,7 +53,7 @@ func (s *Sink) target(f contract.FileMeta) (final, part string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	final = filepath.Join(s.Dir, filepath.FromSlash(rel))
+	final = filepath.Join(s.Dir, filepath.FromSlash(Portable(rel)))
 	if !strings.HasPrefix(final, s.Dir+string(filepath.Separator)) {
 		return "", "", fmt.Errorf("files: %q escapes the download folder", f.Path)
 	}

@@ -349,3 +349,63 @@ func TestBroadcastAddrs(t *testing.T) {
 		}
 	}
 }
+
+func TestTableObserveReportsNewcomersAndIPs(t *testing.T) {
+	tb := newTable("self", time.Minute)
+	b := Beacon{ID: "0123456789abcdef0123456789abcdef", Name: "vega", Port: 1, Nonce: 1}
+	ip := net.IPv4(192, 168, 137, 5)
+	if !tb.observe(b, ip) {
+		t.Fatal("first beacon not reported as new")
+	}
+	if tb.observe(b, ip) {
+		t.Fatal("repeat beacon reported as new")
+	}
+	b.Nonce = 2 // restarted
+	if !tb.observe(b, ip) {
+		t.Fatal("restart not reported as new")
+	}
+	if ips := tb.ips(); len(ips) != 1 || !ips[0].Equal(ip) {
+		t.Fatalf("ips = %v", ips)
+	}
+	if tb.observe(Beacon{ID: "self"}, ip) {
+		t.Fatal("own beacon reported")
+	}
+}
+
+func TestWildcardListenerGetsBroadcastAndUnicast(t *testing.T) {
+	// The real (non-test) receive socket must accept plain unicast to the
+	// group port: that is what broadcasts and unicast replies look like.
+	// Linux's ListenMulticastUDP bound the group address and dropped them.
+	port := freeUDPPort(t)
+	d := New(contract.Peer{ID: "0123456789abcdef0123456789abcdef", Name: "a"}, 0,
+		Options{Group: &net.UDPAddr{IP: DefaultGroup.IP, Port: port}})
+	c, err := d.listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 16)
+	n, _, err := c.ReadFromUDP(buf)
+	if err != nil || string(buf[:n]) != "ping" {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+}
+
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
+}
