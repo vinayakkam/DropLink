@@ -10,6 +10,7 @@ import (
 	"github.com/vinayakkam/droplink/internal/contract"
 	"github.com/vinayakkam/droplink/internal/manager"
 	"github.com/vinayakkam/droplink/internal/server"
+	"github.com/vinayakkam/droplink/internal/signal"
 	"github.com/vinayakkam/droplink/internal/update"
 )
 
@@ -30,6 +31,17 @@ func wire(cfg config.Config, p *app.Providers, srv *server.Server, log *slog.Log
 		}
 		if d, ok := p.Discovery.(interface{ SetProfile(string, uint8) }); ok {
 			d.SetProfile(s.Name, s.Avatar)
+		}
+		// Room members see the same name and ship as the radar does.
+		if r, ok := p.WebRTC.(interface{ SetProfile(string, uint8) }); ok {
+			r.SetProfile(s.Name, s.Avatar)
+		}
+		if c, ok := p.Signaler.(interface{ SetURL(string) }); ok {
+			hub := s.SignalURL
+			if hub == "" {
+				hub = signal.URLFromEnv()
+			}
+			c.SetURL(hub)
 		}
 	})
 

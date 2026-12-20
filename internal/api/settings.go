@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,9 @@ type Settings struct {
 	History           bool   `json:"history"`        // keep a local log
 	CloseToTray       bool   `json:"closeToTray"`
 	AutoUpdate        bool   `json:"autoUpdate"` // check for a new version at start
+	// SignalURL is the rooms hub (ws:// or wss://). Empty: DROPLINK_SIGNAL_URL,
+	// else a hub on this machine.
+	SignalURL string `json:"signalUrl"`
 }
 
 // Themes the UI ships. "auto" follows the OS light/dark setting; the UI
@@ -63,6 +67,8 @@ func (s Settings) Validate() error {
 		return errors.New("speed limit out of range")
 	case s.Volume < 0 || s.Volume > 100:
 		return errors.New("volume must be 0..100")
+	case !validHubURL(s.SignalURL):
+		return errors.New("rooms hub must look like ws://host:47480/ws or wss://host/ws")
 	}
 	for _, t := range Themes {
 		if s.Theme == t {
@@ -70,6 +76,14 @@ func (s Settings) Validate() error {
 		}
 	}
 	return fmt.Errorf("unknown theme %q", s.Theme)
+}
+
+func validHubURL(v string) bool {
+	if v == "" {
+		return true
+	}
+	u, err := url.Parse(v)
+	return err == nil && (u.Scheme == "ws" || u.Scheme == "wss") && u.Host != "" && len(v) <= 512
 }
 
 // SettingsStore loads, saves and applies Settings.
@@ -122,6 +136,7 @@ func (st *SettingsStore) Get() Settings {
 // Set validates, saves atomically and applies s.
 func (st *SettingsStore) Set(s Settings) error {
 	s.Name = strings.TrimSpace(s.Name)
+	s.SignalURL = strings.TrimSpace(s.SignalURL)
 	if err := s.Validate(); err != nil {
 		return err
 	}

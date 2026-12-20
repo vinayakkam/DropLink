@@ -43,7 +43,8 @@ func (f *fakeRooms) JoinRoom(_ context.Context, code string) (string, error) {
 	f.members = []contract.Peer{{ID: "me"}, {ID: "x", Name: "Orbit"}}
 	return code, nil
 }
-func (f *fakeRooms) LeaveRoom()                   { f.left, f.members = true, nil }
+func (f *fakeRooms) LeaveRoom()                   { f.left, f.members, f.code = true, nil, "" }
+func (f *fakeRooms) RoomCode() string             { return f.code }
 func (f *fakeRooms) RoomMembers() []contract.Peer { return f.members }
 
 type env struct {
