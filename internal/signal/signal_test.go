@@ -87,14 +87,57 @@ func TestRegistryRooms(t *testing.T) {
 	}
 }
 
-func TestRegistryDuplicateAndHubFull(t *testing.T) {
+func TestRegistryRejoinReplacesAndHubFull(t *testing.T) {
 	r := NewRegistry(Limits{MaxRooms: 1})
 	a, _, _ := r.Join("", peer('a', "A"))
-	if _, _, err := r.Join(a.Code(), peer('a', "A again")); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("duplicate: %v", err)
+	b, _, _ := r.Join(a.Code(), peer('b', "B"))
+	recvOut(t, a) // hello from b
+	// a reconnects before the hub noticed its old socket died.
+	a2, others, err := r.Join(a.Code(), peer('a', "A again"))
+	if err != nil {
+		t.Fatalf("rejoin: %v", err)
 	}
-	if _, _, err := r.Join("", peer('b', "B")); !errors.Is(err, ErrHubFull) {
+	if len(others) != 1 || others[0].ID != b.Peer.ID {
+		t.Fatalf("others = %+v", others)
+	}
+	select {
+	case <-a.Gone:
+	default:
+		t.Fatal("old connection was not dropped")
+	}
+	if s := recvOut(t, b); s.Kind != contract.SignalBye || s.From != a.Peer.ID {
+		t.Fatalf("first = %+v, want bye", s)
+	}
+	if s := recvOut(t, b); s.Kind != contract.SignalHello || s.From != a.Peer.ID {
+		t.Fatalf("second = %+v, want hello", s)
+	}
+	r.Leave(a) // the old connection's cleanup must not remove the new one
+	if _, members := r.Stats(); members != 2 {
+		t.Fatalf("members = %d after stale leave", members)
+	}
+	_ = a2
+	if _, _, err := r.Join("", peer('c', "C")); !errors.Is(err, ErrHubFull) {
 		t.Fatalf("hub full: %v", err)
+	}
+}
+
+func TestRegistryTouchKeepsQuietRoom(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := NewRegistry(Limits{Idle: time.Minute})
+	r.now = func() time.Time { return now }
+	a, _, _ := r.Join("", peer('a', "A"))
+	for range 5 { // ten quiet minutes, pings answered
+		now = now.Add(50 * time.Second)
+		r.Touch(a)
+		r.Sweep()
+	}
+	if rooms, _ := r.Stats(); rooms != 1 {
+		t.Fatal("a connected, quiet room was swept")
+	}
+	now = now.Add(2 * time.Minute)
+	r.Sweep()
+	if rooms, _ := r.Stats(); rooms != 0 {
+		t.Fatal("an abandoned room was kept")
 	}
 }
 
