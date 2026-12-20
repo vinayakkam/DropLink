@@ -30,6 +30,7 @@ async fn restart_sidecar(app: tauri::AppHandle) -> sidecar::SidecarInfo {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    linux_webview_workarounds();
     let app = tauri::Builder::default()
         // Must come first, so a second launch is handed to this window before
         // it can start a second sidecar.
@@ -51,7 +52,11 @@ pub fn run() {
             update::install_update
         ])
         .setup(|app| {
-            tray::install(app.handle())?;
+            // A desktop without a tray (GNOME without the AppIndicator
+            // extension, a minimal WM) must not keep DropLink from starting.
+            if let Err(e) = tray::install(app.handle()) {
+                eprintln!("[droplink] no tray icon: {e}");
+            }
             deeplink::install(app.handle());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(sidecar::launch(handle));
@@ -60,8 +65,11 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
-                if tray::on_close(app.state::<tray::Behavior>().close_to_tray())
-                    == tray::OnClose::Hide
+                // Without a tray icon a hidden window could never come back.
+                let has_tray = app.try_state::<tray::TrayItems>().is_some();
+                if has_tray
+                    && tray::on_close(app.state::<tray::Behavior>().close_to_tray())
+                        == tray::OnClose::Hide
                 {
                     // Keep receiving in the background; the tray brings it back.
                     api.prevent_close();
@@ -77,4 +85,16 @@ pub fn run() {
             app.state::<sidecar::Sidecar>().stop();
         }
     });
+}
+
+/// WebKitGTK's DMA-BUF renderer shows a blank or white window on many
+/// Linux setups (NVIDIA drivers, some Wayland compositors, VMs). Turning it
+/// off costs nothing visible for a 2D UI. A value the user set wins.
+fn linux_webview_workarounds() {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
 }
